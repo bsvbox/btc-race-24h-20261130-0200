@@ -24,6 +24,7 @@ buys, so a sustained downtrend in the race window cannot keep adding lots.
 | Buy dip | 40 bps below the 120-bar trailing high |
 | Tranche | $200 per lot, max 5 lots ($1,000) |
 | Take profit | +150 bps over the lot's fill price |
+| Trailing take-profit | arms at +100 bps, sells on a 50 bps give-back from the peak (never fired on dev; race-window insurance) |
 | Max hold | 120 bars |
 | Cooldown | 5 bars between buys |
 | No new buys | last 180 bars of the 1,440-bar window |
@@ -38,7 +39,9 @@ buys, so a sustained downtrend in the race window cannot keep adding lots.
 ## Dev grade (local, kit `grade-local`, process driver)
 
 Net PnL **+$16.28**, 64 trades, max drawdown 2.04%, 0 rejected orders, on the
-frozen 24h dev window (1,440 one-minute CBBTC bars, 28–29 Nov 2026).
+frozen 24h dev window (1,440 one-minute CBBTC bars, 28–29 Nov 2026). The
+trailing take-profit exit added in the revision was verified in the
+exact-replica simulator to leave this score unchanged (it never fires on dev).
 
 ## Rules the bot follows
 

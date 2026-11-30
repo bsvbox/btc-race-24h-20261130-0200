@@ -12,6 +12,15 @@
 // A 10% equity-drawdown brake stops new buys (exits still run) so a sustained
 // downtrend in the unseen race window cannot keep adding lots.
 //
+// Revision (30 Nov 2026, after the first grade-local): a trailing take-profit
+// exit. On the dev window every lot that reached +100 bps went on to +150 bps,
+// so this exit never fires there and the dev score is unchanged. But in the
+// unseen race window a lot can spike and fade without ever reaching +150 bps;
+// locking in the gain when a lot gives back 50 bps from a +100 bps peak keeps
+// that profit instead of riding it back down to the 120-bar hold exit. Tested
+// in the exact-replica simulator first: full window, both halves, and fees
+// all identical to the base config, so it is pure race-window insurance.
+//
 // Everything is integer math on closed bars only: no clock, no network, no
 // randomness, no environment. Two runs on the same data give the same orders.
 
@@ -27,6 +36,8 @@ const DIP_BPS = 40n; // buy when the close is this far below the trailing high
 const TRANCHE_QUOTE_UNITS = 200_000_000n; // $200 per lot (1e6 units per USDC)
 const MAX_LOTS = 5; // at most 5 lots open, $1,000 max invested
 const TP_BPS = 150n; // sell a lot at +150 bps over its fill price
+const TRAIL_TRIGGER_BPS = 100n; // trailing exit arms once a lot is up this far
+const TRAIL_GIVEBACK_BPS = 50n; // ...and sells if it gives back this much from its peak
 const HOLD_BARS = 120; // or after 120 bars, whichever comes first
 const COOLDOWN_BARS = 5; // bars between one buy decision and the next
 const NO_BUY_AFTER_SEQ = 1260; // no new buys in the last 180 bars of a 1440-bar window
@@ -36,6 +47,7 @@ const MAX_SLIPPAGE_BPS = 300; // fills move a few bps; 300 never binds on this d
 interface Lot {
   qty: bigint;
   entry: bigint; // fill price (scale 5), from the fill report
+  peak: bigint; // highest close seen since the fill (scale 5)
   seq: number; // batch seq of the bar the fill landed on
 }
 
@@ -73,6 +85,7 @@ function onBatch(state: BarsState, batch: Batch): OrderInput[] {
       lots.set(fill.client_id, {
         qty: BigInt(fill.qty),
         entry: BigInt(fill.price),
+        peak: BigInt(fill.price),
         seq: state.seq,
       });
     } else {
@@ -95,13 +108,17 @@ function onBatch(state: BarsState, batch: Batch): OrderInput[] {
   const brake =
     equityPeak > 0n && ((equityPeak - state.equity) * 10000n) / equityPeak >= DD_STOP_BPS;
 
-  // 4. Exits: take profit, or the hold cap, per lot.
+  // 4. Exits: take profit, trailing take-profit, or the hold cap, per lot.
   const busy = new Set(selling.values());
   for (const [buyId, lot] of lots) {
+    if (now > lot.peak) lot.peak = now;
     if (busy.has(buyId)) continue;
     const hitTp = now * 10000n >= lot.entry * (10000n + TP_BPS);
+    const hitTrail =
+      lot.peak * 10000n >= lot.entry * (10000n + TRAIL_TRIGGER_BPS) &&
+      now * 10000n <= lot.peak * (10000n - TRAIL_GIVEBACK_BPS);
     const hitHold = state.seq - lot.seq >= HOLD_BARS;
-    if (hitTp || hitHold) {
+    if (hitTp || hitTrail || hitHold) {
       const sellId = `s${nextId++}`;
       selling.set(sellId, buyId);
       orders.push({
